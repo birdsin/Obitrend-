@@ -309,6 +309,32 @@ function getSafeCallbackUrl(req, suffix = "/") {
   return getAppUrl() + suffix;
 }
 
+/*
+=========================================================
+PAYMENT RETURN RESPONSE
+=========================================================
+Browser navigation should return to the app. Fetch-based
+recovery explicitly requests JSON and must not receive the
+dashboard HTML through a followed 302 redirect.
+=========================================================
+*/
+function finishPaymentResponse(req, res, fulfillment) {
+  const accept = getHeader(req, "accept").toLowerCase();
+
+  if (accept.includes("application/json")) {
+    res.setHeader("Cache-Control", "no-store");
+    return json(res, 200, {
+      ok: true,
+      ...(fulfillment || {})
+    });
+  }
+
+  return res.redirect(
+    302,
+    getAppUrl() + "/?obitrend_payment=success"
+  );
+}
+
 function getPaystackSecret() {
   // Preview/staging must explicitly use the dedicated test secret. Never
   // fall back to a shared live key in Preview. Production keeps its existing
@@ -1926,7 +1952,7 @@ async function handlePaymentHandoff(req, res, redis) {
       });
     }
 
-    await fulfillVerifiedPayment(verified, redis);
+    const fulfillment = await fulfillVerifiedPayment(verified, redis);
 
     /*
       IMPORTANT:
@@ -1940,10 +1966,7 @@ async function handlePaymentHandoff(req, res, redis) {
       the payment server-side and return to the app without
       changing the customer's authentication session.
     */
-    return res.redirect(
-      302,
-      getAppUrl() + "/?obitrend_payment=success"
-    );
+    return finishPaymentResponse(req, res, fulfillment);
   }
 
   const verified = await verifyTransactionWithPaystack(handoff.reference);
@@ -1954,7 +1977,7 @@ async function handlePaymentHandoff(req, res, redis) {
     });
   }
 
-  await fulfillVerifiedPayment(verified, redis);
+  const fulfillment = await fulfillVerifiedPayment(verified, redis);
 
   /*
     Keep the handoff until the recovery redirect has been prepared.
@@ -1970,10 +1993,7 @@ async function handlePaymentHandoff(req, res, redis) {
   */
   await consumePaymentHandoff(redis, token);
 
-  return res.redirect(
-    302,
-    getAppUrl() + "/?obitrend_payment=success"
-  );
+  return finishPaymentResponse(req, res, fulfillment);
 }
 
 async function handleGet(
@@ -2066,7 +2086,7 @@ async function handleGet(
         });
       }
 
-      await fulfillVerifiedPayment(verified, redis);
+      const fulfillment = await fulfillVerifiedPayment(verified, redis);
 
       // Consume the handoff only after successful verification and
       // fulfillment.
@@ -2075,10 +2095,7 @@ async function handleGet(
       // Return the customer to the dashboard after the server has
       // delivered the purchased credits. The dashboard will read
       // the fresh server-side credit balance.
-      return res.redirect(
-        302,
-        getAppUrl() + "/?obitrend_payment=success"
-      );
+      return finishPaymentResponse(req, res, fulfillment);
     }
 
     return handlePaymentHandoff(req, res, redis);
