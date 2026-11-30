@@ -780,8 +780,9 @@ function getCameraSettings(
 ) {
   const allowedCameras = [
     "Canon EOS R5 Mark II",
-    "Fujifilm GFX 100S II",
-    "Nikon Z8"
+    "Nikon Z8",
+    "Sony a7R VI",
+    "Fujifilm GFX 100S II"
   ];
 
   if (!proActive) {
@@ -827,7 +828,9 @@ The uploaded garment remains authoritative.
         ? "100MP medium-format rendering, exceptional micro-detail, natural tonal transitions, realistic depth and fabric texture."
         : selected === "Nikon Z8"
           ? "high-end full-frame rendering, elite autofocus behavior, strong detail, natural perspective and professional dynamic range."
-          : "professional AI camera rendering with natural perspective and realistic detail.";
+          : selected === "Sony a7R VI"
+            ? "high-resolution full-frame rendering, precise eye autofocus, natural skin tones, fine garment texture and wide dynamic range."
+            : "professional AI camera rendering with natural perspective and realistic detail.";
 
   return {
     peopleMode: monthlyPro ? "mixed natural people and families" : "limited natural adult background people",
@@ -2131,11 +2134,13 @@ function buildPrompt(
   body,
   variantColor = "",
   selectedPose = "",
+  proActive = false,
   monthlyPro = false
 ) {
   const camera =
     getCameraSettings(
       body,
+      proActive,
       monthlyPro
     );
 
@@ -3902,6 +3907,7 @@ const referenceMode =
             body,
             variantColor,
             pose,
+            proActive,
             monthlyPro
           );
 
