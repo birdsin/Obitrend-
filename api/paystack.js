@@ -1176,12 +1176,13 @@ async function verifyTransactionWithPaystack(
       );
     }
 
-    if (
-      metadataUserId &&
-      !metadataUserId
-    ) {
+    // New server-initialized Pro checkouts always include both a
+    // package ID and the authenticated OBITREND user ID. Reject an
+    // incomplete new-payment identity here; keep the amount-based
+    // legacy path compatible when package metadata is absent.
+    if (metadata.package && !metadataUserId) {
       throw new Error(
-        "Invalid OBITREND user metadata."
+        "This OBITREND Pro payment is missing its account identity."
       );
     }
 
