@@ -331,7 +331,7 @@ function finishPaymentResponse(req, res, fulfillment) {
 
   return res.redirect(
     302,
-    getAppUrl() + "/?obitrend_payment=success"
+    getSafeCallbackUrl(req, "/?obitrend_payment=success")
   );
 }
 
