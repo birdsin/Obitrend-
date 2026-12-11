@@ -264,11 +264,14 @@ APP URL
 */
 
 function getAppUrl() {
-  const value =
-    process.env.APP_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    process.env.VERCEL_URL ||
-    "https://obitrend.vercel.app";
+  const isPreview = process.env.VERCEL_ENV === "preview";
+  const value = isPreview
+    ? process.env.VERCEL_URL || "https://obitrend.vercel.app"
+    : process.env.APP_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      process.env.OBITREND_APP_URL ||
+      process.env.VERCEL_URL ||
+      "https://obitrend.vercel.app";
 
   if (value.startsWith("http://") || value.startsWith("https://")) {
     return value.replace(/\/+$/, "");
@@ -294,7 +297,7 @@ function getSafeCallbackUrl(req, suffix = "/") {
   ).split(",")[0].trim() || "https";
 
   const allowedPreview =
-    /^obitrend-[a-z0-9-]+-birdsins-projects\.vercel\.app$/i.test(host);
+    /^obitrend-[a-z0-9-]+-birdsin-projects\.vercel\.app$/i.test(host);
 
   if (
     host === "obitrend.vercel.app" ||
@@ -306,16 +309,39 @@ function getSafeCallbackUrl(req, suffix = "/") {
   return getAppUrl() + suffix;
 }
 
+/*
+=========================================================
+PAYMENT RETURN RESPONSE
+=========================================================
+Browser navigation should return to the app. Fetch-based
+recovery explicitly requests JSON and must not receive the
+dashboard HTML through a followed 302 redirect.
+=========================================================
+*/
+function finishPaymentResponse(req, res, fulfillment) {
+  const accept = getHeader(req, "accept").toLowerCase();
+
+  if (accept.includes("application/json")) {
+    res.setHeader("Cache-Control", "no-store");
+    return json(res, 200, {
+      ok: true,
+      ...(fulfillment || {})
+    });
+  }
+
+  return res.redirect(
+    302,
+    getSafeCallbackUrl(req, "/?obitrend_payment=success")
+  );
+}
+
 function getPaystackSecret() {
   // Preview/staging must explicitly use the dedicated test secret. Never
   // fall back to a shared live key in Preview. Production keeps its existing
   // secret selection and payment behavior unchanged.
   const secret =
     process.env.VERCEL_ENV === "preview"
-      ? process.env.PAYSTACK_TEST_SECRET_KEY ||
-        process.env.PAYSTACK_SECRET_KEY ||
-        process.env.PAYSTACK_SECRET ||
-        ""
+      ? process.env.PAYSTACK_TEST_SECRET_KEY || ""
       : process.env.PAYSTACK_SECRET_KEY ||
         process.env.PAYSTACK_SECRET ||
         "";
@@ -334,10 +360,7 @@ function getPaystackSecret() {
 function isPaystackTestMode() {
   const secret =
     process.env.VERCEL_ENV === "preview"
-      ? process.env.PAYSTACK_TEST_SECRET_KEY ||
-        process.env.PAYSTACK_SECRET_KEY ||
-        process.env.PAYSTACK_SECRET ||
-        ""
+      ? process.env.PAYSTACK_TEST_SECRET_KEY || ""
       : process.env.PAYSTACK_SECRET_KEY ||
         process.env.PAYSTACK_SECRET ||
         "";
@@ -1179,12 +1202,13 @@ async function verifyTransactionWithPaystack(
       );
     }
 
-    if (
-      metadataUserId &&
-      !metadataUserId
-    ) {
+    // New server-initialized Pro checkouts always include both a
+    // package ID and the authenticated OBITREND user ID. Reject an
+    // incomplete new-payment identity here; keep the amount-based
+    // legacy path compatible when package metadata is absent.
+    if (metadata.package && !metadataUserId) {
       throw new Error(
-        "Invalid OBITREND user metadata."
+        "This OBITREND Pro payment is missing its account identity."
       );
     }
 
@@ -1928,7 +1952,7 @@ async function handlePaymentHandoff(req, res, redis) {
       });
     }
 
-    await fulfillVerifiedPayment(verified, redis);
+    const fulfillment = await fulfillVerifiedPayment(verified, redis);
 
     /*
       IMPORTANT:
@@ -1942,10 +1966,7 @@ async function handlePaymentHandoff(req, res, redis) {
       the payment server-side and return to the app without
       changing the customer's authentication session.
     */
-    return res.redirect(
-      302,
-      getAppUrl() + "/?obitrend_payment=success"
-    );
+    return finishPaymentResponse(req, res, fulfillment);
   }
 
   const verified = await verifyTransactionWithPaystack(handoff.reference);
@@ -1956,7 +1977,7 @@ async function handlePaymentHandoff(req, res, redis) {
     });
   }
 
-  await fulfillVerifiedPayment(verified, redis);
+  const fulfillment = await fulfillVerifiedPayment(verified, redis);
 
   /*
     Keep the handoff until the recovery redirect has been prepared.
@@ -1972,10 +1993,7 @@ async function handlePaymentHandoff(req, res, redis) {
   */
   await consumePaymentHandoff(redis, token);
 
-  return res.redirect(
-    302,
-    getAppUrl() + "/?obitrend_payment=success"
-  );
+  return finishPaymentResponse(req, res, fulfillment);
 }
 
 async function handleGet(
@@ -2068,7 +2086,7 @@ async function handleGet(
         });
       }
 
-      await fulfillVerifiedPayment(verified, redis);
+      const fulfillment = await fulfillVerifiedPayment(verified, redis);
 
       // Consume the handoff only after successful verification and
       // fulfillment.
@@ -2077,10 +2095,7 @@ async function handleGet(
       // Return the customer to the dashboard after the server has
       // delivered the purchased credits. The dashboard will read
       // the fresh server-side credit balance.
-      return res.redirect(
-        302,
-        getAppUrl() + "/?obitrend_payment=success"
-      );
+      return finishPaymentResponse(req, res, fulfillment);
     }
 
     return handlePaymentHandoff(req, res, redis);
